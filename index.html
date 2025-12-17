@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>RadioLink Pro</title>
+    <link rel="manifest" href="manifest.json" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- REACT -->
+    <script crossorigin src="https://unpkg.com/react@18.2.0/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18.2.0/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone@7.23.6/babel.min.js"></script>
+    
+    <!-- QR / ESCÁNER (Librerías más estables) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrious/4.0.2/qrious.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+
+    <style>
+      :root { --app-bg: #0f172a; --panel-bg: #1e293b; }
+      html, body { height: 100%; height: 100svh; width: 100%; margin: 0; padding: 0; overflow: hidden; background-color: var(--app-bg); font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+      #root { height: 100%; width: 100%; display: flex; flex-direction: column; }
+      
+      .btn-press { @apply active:scale-95 transition-all duration-150; }
+      .glass-panel { @apply bg-slate-800/90 backdrop-blur-md border border-slate-700/50 shadow-xl; }
+      
+      /* Animaciones */
+      @keyframes scan-vertical { 0% { top: 0%; opacity: 0; } 20% { opacity: 1; } 80% { opacity: 1; } 100% { top: 100%; opacity: 0; } }
+      .scanner-line { position: absolute; left: 0; width: 100%; height: 4px; background: #10b981; box-shadow: 0 0 15px #10b981; animation: scan-vertical 2s linear infinite; }
+      
+      .ripple { position: absolute; border-radius: 50%; animation: ripple-anim 2s infinite; opacity: 0; }
+      @keyframes ripple-anim { 0% { transform: scale(1); opacity: 0.5; } 100% { transform: scale(2.5); opacity: 0; } }
+    </style>
+<link rel="stylesheet" href="/index.css">
+</head>
+<body class="bg-slate-900 text-slate-50 select-none touch-manipulation">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // --- 1. ICONOS SVG INTERNOS ---
+        const Icon = ({ name, size = 24, className = "", ...props }) => {
+            const icons = {
+                'arrow-left': <path d="M19 12H5M12 19l-7-7 7-7" />,
+                'x': <path d="M18 6L6 18M6 6l12 12" />,
+                'trash': <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />,
+                'plus': <path d="M12 5v14M5 12h14" />,
+                'copy': <path d="M8 17.92V22a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z" />,
+                'mic': <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8" />,
+                'mic-off': <path d="M1 1l22 22M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23M12 19v4M8 23h8" />,
+                'radio': <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5M12 12h.01M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5M19.1 4.9C23 8.8 23 15.1 19.1 19.1" />,
+                'scan': <path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" />,
+                'zap': <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />,
+                'users': <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+            };
+
+            return (
+                <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+                    {icons[name] || <circle cx="12" cy="12" r="10" />}
+                </svg>
+            );
+        };
+
+        // --- 2. SISTEMA DE AUDIO ---
+        const playBeep = (ctx, type) => {
+            try {
+                if(ctx.state === 'suspended') ctx.resume();
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.connect(gain); gain.connect(ctx.destination);
+                const now = ctx.currentTime;
+                
+                if (type === 'on') {
+                    osc.frequency.setValueAtTime(800, now); osc.frequency.linearRampToValueAtTime(1000, now + 0.05);
+                    gain.gain.setValueAtTime(0, now); gain.gain.linearRampToValueAtTime(0.2, now + 0.02); gain.gain.linearRampToValueAtTime(0, now + 0.1);
+                    osc.start(now); osc.stop(now + 0.1);
+                } else if (type === 'off') {
+                    osc.frequency.setValueAtTime(1200, now);
+                    gain.gain.setValueAtTime(0.1, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+                    osc.start(now); osc.stop(now + 0.1);
+                } else if (type === 'connect') {
+                    osc.frequency.setValueAtTime(440, now); osc.frequency.setValueAtTime(880, now + 0.1);
+                    gain.gain.setValueAtTime(0.1, now); gain.gain.linearRampToValueAtTime(0, now + 0.3);
+                    osc.start(now); osc.stop(now + 0.3);
+                }
+            } catch(e) {}
+        };
+
+        // --- 3. LÓGICA DE WEBRTC ---
+        const useWebRTC = () => {
+            const [status, setStatus] = React.useState('IDLE'); 
+            const [qrData, setQrData] = React.useState('');
+            const [localStream, setLocalStream] = React.useState(null);
+            const [remoteStream, setRemoteStream] = React.useState(null);
+            
+            const peerRef = React.useRef(null);
+            const audioCtxRef = React.useRef(new (window.AudioContext || window.webkitAudioContext)());
+
+            const cleanup = () => {
+                if(peerRef.current) peerRef.current.close();
+                if(localStream) localStream.getTracks().forEach(t => t.stop());
+                setLocalStream(null); setRemoteStream(null); setStatus('IDLE'); setQrData('');
+            };
+
+            const initializePeer = async () => {
+                const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+                peerRef.current = pc;
+                pc.ontrack = (event) => setRemoteStream(event.streams[0]);
+                pc.onconnectionstatechange = () => {
+                    if (pc.connectionState === 'connected') setStatus('CONNECTED');
+                    if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') cleanup();
+                };
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    setLocalStream(stream);
+                    stream.getTracks().forEach(track => pc.addTrack(track, stream));
+                    return pc;
+                } catch(e) { alert("Error: Se requiere micrófono."); return null; }
+            };
+
+            const startHosting = async () => {
+                const pc = await initializePeer();
+                if(!pc) return;
+                setStatus('CREATING');
+                pc.createDataChannel('control'); 
+                pc.onicecandidate = (event) => {
+                    if (event.candidate === null) {
+                        setQrData(btoa(JSON.stringify(pc.localDescription)));
+                        setStatus('WAITING_GUEST'); 
+                    }
+                };
+                await pc.setLocalDescription(await pc.createOffer());
+            };
+
+            const joinSession = async (hostData) => {
+                const pc = await initializePeer();
+                if(!pc) return;
+                try {
+                    const offer = JSON.parse(atob(hostData));
+                    await pc.setRemoteDescription(new RTCSessionDescription(offer));
+                    pc.onicecandidate = (event) => {
+                        if (event.candidate === null) {
+                            setQrData(btoa(JSON.stringify(pc.localDescription)));
+                            setStatus('GENERATED_ANSWER'); 
+                        }
+                    };
+                    await pc.setLocalDescription(await pc.createAnswer());
+                } catch(e) { alert("Código inválido"); cleanup(); }
+            };
+
+            const confirmConnection = async (guestData) => {
+                if(!peerRef.current) return;
+                try {
+                    const answer = JSON.parse(atob(guestData));
+                    await peerRef.current.setRemoteDescription(new RTCSessionDescription(answer));
+                } catch(e) { alert("Error final de conexión"); }
+            };
+
+            return { status, qrData, localStream, remoteStream, startHosting, joinSession, confirmConnection, cleanup, audioCtx: audioCtxRef.current };
+        };
+
+        // --- 4. COMPONENTES DE INTERFAZ ---
+
+        const Button = ({ onClick, children, variant = 'primary', className = "" }) => {
+            const base = "w-full py-4 rounded-xl font-bold flex items-center justify-center space-x-3 btn-press shadow-lg ";
+            const styles = {
+                primary: "bg-emerald-600 text-white shadow-emerald-900/40",
+                secondary: "bg-slate-700 text-slate-200 border border-slate-600",
+                quick: "bg-amber-600 text-white shadow-amber-900/40"
+            };
+            return <button onClick={onClick} className={base + styles[variant] + " " + className}>{children}</button>;
+        };
+
+        const NavBar = ({ title, onBack }) => (
+            <div className="flex items-center p-4 bg-slate-800 border-b border-slate-700 z-50">
+                <button onClick={onBack} className="p-2 mr-3 bg-slate-700 rounded-full hover:bg-slate-600 transition-colors">
+                    <Icon name="arrow-left" size={20} className="text-slate-300" />
+                </button>
+                <h1 className="text-lg font-bold text-slate-100">{title}</h1>
+            </div>
+        );
+
+        const Scanner = ({ onScan, onClose }) => {
+            const videoRef = React.useRef(null);
+            React.useEffect(() => {
+                let active = true;
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                const loop = () => {
+                    if(!active) return;
+                    if(videoRef.current && videoRef.current.readyState === 4) {
+                        canvas.width = videoRef.current.videoWidth; canvas.height = videoRef.current.videoHeight;
+                        ctx.drawImage(videoRef.current, 0, 0);
+                        const code = jsQR(ctx.getImageData(0,0,canvas.width,canvas.height).data, canvas.width, canvas.height);
+                        if(code) { onScan(code.data); return; }
+                    }
+                    requestAnimationFrame(loop);
+                };
+                navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } })
+                    .then(s => { if(videoRef.current && active) { videoRef.current.srcObject = s; videoRef.current.setAttribute("playsinline", true); videoRef.current.play(); requestAnimationFrame(loop); }})
+                    .catch(() => { alert("Error de cámara"); onClose(); });
+                return () => { active = false; if(videoRef.current?.srcObject) videoRef.current.srcObject.getTracks().forEach(t=>t.stop()); };
+            }, []);
+            return (
+                <div className="fixed inset-0 bg-black z-[100] flex flex-col">
+                    <div className="absolute top-0 w-full p-4 flex justify-between z-10 bg-black/60">
+                        <span className="text-white font-bold">Apunte al otro celular</span>
+                        <button onClick={onClose} className="p-2 bg-slate-800 rounded-full"><Icon name="x" className="text-white" /></button>
+                    </div>
+                    <video ref={videoRef} className="w-full h-full object-cover" />
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                        <div className="w-64 h-64 border-2 border-emerald-500 rounded-2xl relative bg-white/5">
+                            <div className="scanner-line"></div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const QRDisplay = ({ data, title, subtitle, onNextAction, actionLabel }) => {
+            const canvasRef = React.useRef(null);
+            
+            React.useEffect(() => {
+                if(data && canvasRef.current && window.QRious) {
+                    new QRious({ element: canvasRef.current, value: data, size: 250, level: 'L' });
+                }
+            }, [data]);
+
+            const copyToClipboard = () => {
+                navigator.clipboard.writeText(data);
+                alert("Código copiado. Envíalo como texto si la cámara no funciona.");
+            };
+
+            return (
+                <div className="flex flex-col h-full bg-slate-900 p-6 items-center justify-center text-center animate-fade-in">
+                    <h2 className="text-xl font-bold text-white mb-2">{title}</h2>
+                    <p className="text-slate-400 text-sm mb-6 max-w-xs">{subtitle}</p>
+                    
+                    <div className="bg-white p-3 rounded-2xl shadow-xl mb-6">
+                        {data ? <canvas ref={canvasRef}></canvas> : <div className="w-[250px] h-[250px] flex items-center justify-center"><div className="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></div></div>}
+                    </div>
+
+                    <div className="flex flex-col gap-3 w-full max-w-xs">
+                        {onNextAction && (
+                            <Button onClick={onNextAction} className="animate-bounce">
+                                <Icon name="scan" /> <span>{actionLabel}</span>
+                            </Button>
+                        )}
+                        <button onClick={copyToClipboard} className="text-slate-400 text-sm flex items-center justify-center gap-2 py-3 hover:text-white">
+                            <Icon name="copy" size={16} /> Copiar Código (Texto)
+                        </button>
+                    </div>
+                    
+                    <p className="mt-8 text-[10px] text-slate-600 max-w-[200px]">
+                        NOTA: Sin internet, es imposible usar claves simples de 6 dígitos. Los celulares deben intercambiar este código visualmente para encontrarse.
+                    </p>
+                </div>
+            );
+        };
+
+        const WalkieTalkie = ({ audioCtx, localStream, remoteStream, onHangup, channelName, isQuickMode }) => {
+            const [isTalking, setIsTalking] = React.useState(false);
+            const audioRef = React.useRef(null);
+
+            React.useEffect(() => { if(remoteStream && audioRef.current) { audioRef.current.srcObject = remoteStream; playBeep(audioCtx, 'connect'); } }, [remoteStream]);
+            React.useEffect(() => { if(localStream) localStream.getAudioTracks().forEach(t => t.enabled = isTalking); }, [isTalking, localStream]);
+
+            const pttStart = () => { setIsTalking(true); playBeep(audioCtx, 'on'); };
+            const pttEnd = () => { setIsTalking(false); playBeep(audioCtx, 'off'); };
+
+            const colorClass = isQuickMode ? "amber" : "emerald";
+            return (
+                <div className="flex flex-col h-full bg-slate-900 relative overflow-hidden">
+                    <NavBar title={channelName} onBack={onHangup} />
+                    <audio ref={audioRef} autoPlay />
+                    <div className="flex-1 flex flex-col items-center justify-center p-6">
+                        <div className="relative">
+                            {isTalking && <div className={`absolute inset-0 bg-${colorClass}-500 rounded-full ripple`}></div>}
+                            <button
+                                onMouseDown={pttStart} onMouseUp={pttEnd} onMouseLeave={pttEnd}
+                                onTouchStart={(e) => { e.preventDefault(); pttStart(); }} onTouchEnd={(e) => { e.preventDefault(); pttEnd(); }}
+                                className={`relative z-10 w-72 h-72 rounded-full flex flex-col items-center justify-center transition-all duration-100 shadow-2xl border-8 
+                                    ${isTalking ? `scale-95 border-${colorClass}-300 bg-${colorClass}-600` : `border-slate-700 bg-slate-800`}`}
+                            >
+                                <Icon name={isTalking ? 'mic' : 'mic-off'} size={80} className={isTalking ? 'text-white' : 'text-slate-500'} />
+                                <span className={`mt-4 text-sm font-bold tracking-widest ${isTalking ? 'text-white' : 'text-slate-500'}`}>
+                                    {isTalking ? 'TRANSMITIENDO' : 'PRESIONAR'}
+                                </span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const App = () => {
+            const [view, setView] = React.useState('HOME'); 
+            const [mode, setMode] = React.useState('QUICK'); 
+            const [savedChannels, setSavedChannels] = React.useState([]);
+            const [currentChannel, setCurrentChannel] = React.useState(null);
+            const webRTC = useWebRTC();
+
+            React.useEffect(() => {
+                const saved = localStorage.getItem('radio_channels_v3');
+                if(saved) setSavedChannels(JSON.parse(saved));
+            }, []);
+
+            const saveChannel = (name) => {
+                const ch = { id: Date.now().toString(), name };
+                const upd = [...savedChannels, ch];
+                setSavedChannels(upd);
+                localStorage.setItem('radio_channels_v3', JSON.stringify(upd));
+                return ch;
+            };
+
+            const deleteChannel = (id) => {
+                if(!confirm("¿Borrar?")) return;
+                const upd = savedChannels.filter(c => c.id !== id);
+                setSavedChannels(upd);
+                localStorage.setItem('radio_channels_v3', JSON.stringify(upd));
+            };
+
+            if (webRTC.status === 'CONNECTED') return <WalkieTalkie audioCtx={webRTC.audioCtx} localStream={webRTC.localStream} remoteStream={webRTC.remoteStream} onHangup={() => { webRTC.cleanup(); setView('HOME'); }} channelName={currentChannel?.name} isQuickMode={mode === 'QUICK'} />;
+
+            if (view === 'HOME') return (
+                <div className="h-full flex flex-col p-6 bg-slate-900 justify-center space-y-8">
+                    <div className="text-center space-y-4">
+                        <div className="w-24 h-24 bg-slate-800 rounded-3xl flex items-center justify-center mx-auto shadow-2xl border border-slate-700">
+                            <Icon name="radio" size={48} className="text-slate-200" />
+                        </div>
+                        <h1 className="text-4xl font-black text-white">RadioLink</h1>
+                        <p className="text-slate-400 text-sm">Conexión Segura Offline P2P</p>
+                    </div>
+                    <div className="space-y-4 max-w-sm mx-auto w-full">
+                        <button onClick={() => { setMode('QUICK'); setCurrentChannel({name:"Canal Rápido"}); setView('SETUP'); }} className="w-full bg-slate-800 p-5 rounded-2xl flex items-center justify-between border border-slate-700 active:scale-95 transition-transform">
+                            <div className="text-left"><span className="text-amber-500 text-xs font-bold uppercase">Uso Temporal</span><div className="text-xl font-bold text-white">Modo Rápido</div></div>
+                            <Icon name="zap" className="text-amber-500" size={32} />
+                        </button>
+                        <button onClick={() => setView('LIST')} className="w-full bg-slate-800 p-5 rounded-2xl flex items-center justify-between border border-slate-700 active:scale-95 transition-transform">
+                            <div className="text-left"><span className="text-emerald-500 text-xs font-bold uppercase">Uso Frecuente</span><div className="text-xl font-bold text-white">Mis Canales</div></div>
+                            <Icon name="users" className="text-emerald-500" size={32} />
+                        </button>
+                    </div>
+                </div>
+            );
+
+            if (view === 'LIST') return (
+                <div className="flex flex-col h-full bg-slate-900">
+                    <NavBar title="Mis Canales" onBack={() => setView('HOME')} />
+                    <div className="flex-1 p-4 space-y-3 overflow-y-auto">
+                        {savedChannels.length === 0 && <div className="text-center text-slate-500 mt-10">No hay canales guardados.</div>}
+                        {savedChannels.map(ch => (
+                            <div key={ch.id} onClick={() => { setMode('SAVED'); setCurrentChannel(ch); setView('SETUP'); }} className="glass-panel p-4 rounded-xl flex justify-between items-center active:bg-slate-700">
+                                <span className="font-bold text-lg">{ch.name}</span>
+                                <button onClick={(e) => { e.stopPropagation(); deleteChannel(ch.id); }} className="p-2 text-red-400"><Icon name="trash" /></button>
+                            </div>
+                        ))}
+                    </div>
+                    <div className="p-4"><Button onClick={() => setView('NEW')}><Icon name="plus"/> Crear Nuevo</Button></div>
+                </div>
+            );
+
+            if (view === 'NEW') {
+                const [n, setN] = React.useState('');
+                return (
+                    <div className="bg-slate-900 h-full p-6 flex flex-col">
+                        <NavBar title="Nuevo Canal" onBack={() => setView('LIST')} />
+                        <input value={n} onChange={e=>setN(e.target.value)} placeholder="Nombre (Ej: Casa)" className="bg-slate-800 p-4 rounded-xl text-white mt-10 outline-none border border-slate-700 focus:border-emerald-500" autoFocus />
+                        <div className="mt-4"><Button onClick={() => { if(n.trim()){ const ch = saveChannel(n); setMode('SAVED'); setCurrentChannel(ch); setView('SETUP'); }}}>Guardar</Button></div>
+                    </div>
+                );
+            }
+
+            if (view === 'SETUP') return <ConnectionWizard channelName={currentChannel?.name} onBack={() => setView(mode === 'QUICK'?'HOME':'LIST')} webRTC={webRTC} />;
+            return null;
+        };
+
+        const ConnectionWizard = ({ channelName, onBack, webRTC }) => {
+            const [step, setStep] = React.useState('ROLE');
+            const { status, qrData, startHosting, joinSession, confirmConnection } = webRTC;
+
+            if(step === 'ROLE') return (
+                <div className="bg-slate-900 h-full p-6 flex flex-col">
+                    <NavBar title={channelName} onBack={onBack} />
+                    <div className="flex-1 flex flex-col justify-center gap-4">
+                        <h2 className="text-center text-slate-300 mb-4">Para hablar, elijan roles distintos:</h2>
+                        <button onClick={() => { startHosting(); setStep('HOST_QR'); }} className="glass-panel p-6 rounded-2xl flex items-center gap-4 active:scale-95 transition-transform">
+                            <div className="bg-blue-500/20 p-3 rounded-full text-blue-400"><Icon name="plus" /></div>
+                            <div><div className="font-bold text-lg">Crear Sala</div><div className="text-xs text-slate-400">Genera la frecuencia</div></div>
+                        </button>
+                        <button onClick={() => setStep('JOIN_SCAN')} className="glass-panel p-6 rounded-2xl flex items-center gap-4 active:scale-95 transition-transform">
+                            <div className="bg-purple-500/20 p-3 rounded-full text-purple-400"><Icon name="scan" /></div>
+                            <div><div className="font-bold text-lg">Unirse a Sala</div><div className="text-xs text-slate-400">Escanea la frecuencia</div></div>
+                        </button>
+                    </div>
+                </div>
+            );
+
+            if(step === 'HOST_QR') return <QRDisplay data={qrData} title="Frecuencia Generada" subtitle="El otro dispositivo debe escanear esto." onNextAction={() => setStep('CONFIRM_SCAN')} actionLabel="Ya me escanearon" />;
+            if(step === 'JOIN_SCAN') return <Scanner onClose={() => setStep('ROLE')} onScan={(d) => { joinSession(d); setStep('GUEST_QR'); }} />;
+            if(step === 'GUEST_QR') return <QRDisplay data={qrData} title="Respuesta" subtitle="Muestra esto al Creador para finalizar." />;
+            if(step === 'CONFIRM_SCAN') return <Scanner onClose={() => setStep('HOST_QR')} onScan={(d) => confirmConnection(d)} />;
+            return null;
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+<script type="module" src="/index.tsx"></script>
+</body>
+</html>
